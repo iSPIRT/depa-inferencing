@@ -9,17 +9,19 @@ nameOverride: ""
 fullnameOverride: ""
 
 serviceAccount:
-  # Specifies whether a service account should be created
-  create: true
   # Annotations to add to the service account
   annotations: {}
-  # The name of the service account to use.
-  # If not set and create is true, a name is generated using the fullname template
-  name: ""
+
+IsWorkloadIdentityEnabled: "Disabled" # Set to "Enabled" to enable workload identity for the virtualnode component.
+IdentityClientId: ""
+IdentityTenantId: ""
+nodePoolIdentityFallbackEnabled: true # Set to false to enforce use of Workload Identity instead of falling back to the AKS nodepool identity.
 
 podAnnotations: {}
 
-podSecurityContext: {}
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
   # fsGroup: 2000
 
 # Pod Disruption Budget (https://kubernetes.io/docs/tasks/run-application/configure-pdb/)
@@ -46,34 +48,54 @@ affinity: {}
 rbac:
   install: true
   serviceAccountName: virtual-node2-helm
+  # Dedicated identity for the kube-proxy container running in ACI container groups.
+  kubeProxyServiceAccountName: virtual-node-kube-proxy
+  admissionControllerServiceAccountName: virtual-node-admission-controller
   ## RBAC api version
   apiVersion: v1
-  ## Cluster role reference
-  roleRef: cluster-admin
 
 # You must provide a value here if deploying the virtual node outside of Azure's public cloud.
 # For example, if using Azure Government, set this value to "https://management.usgovcloudapi.net/" (reference: https://learn.microsoft.com/en-us/azure/azure-government/compare-azure-government-global-azure).
 # If no value is provided, the virtual node defaults to using Public cloud.
 armEndpointBaseUrl: ''
 
-namespace: vn2
+namespace: vn2 # Fallback namespace used when helm install is run without --namespace. When --namespace is provided, that value is used instead.
 aciSubnetName: cg # remember this subnet needs to be delegated to Microsoft.ContainerInstance/containerGroups
 aciResourceGroupName: '' # If not empty, will override the default resource group for the ACI instances. Must be within same subscription as the AKS cluster
 zones: '' # zone names, semi-colon separated... EG - '1;2;3'
-sandboxProviderType: OnDemand  #StandbyPool/OnDemand
+sandboxProviderType: OnDemand  #StandbyPool / OnDemand, default is OnDemand
+standbyPoolShareType: Node # Node / HelmInstall, default is Node
 
 standbyPool: 
   zones: '' # zone names, semi-colon separated... EG - '1;2;3'
   standbyPoolsCpu: '3.5'
   standbyPoolsMemory: '15'
-  maxReadyCapacity: '10'
+  maxReadyCapacity: '10' # initial capacity applies only at creation time of StandbyPool, after creation by virtual node the StandbyPool capacity should be managed via AZ CLI, not by this HELM value
   ccePolicy: '' 
 
 nodeLabels: '' #Labels to add when registering the node in the cluster. Labels must be key=value pairs separated by ','. Labels in the 'kubernetes.io' namespace must begin with an allowed prefix ('kubelet.kubernetes.io', 'node.kubernetes.io') or be in the specifically allowed set ('beta.kubernetes.io/arch', 'beta.kubernetes.io/instance-type', 'beta.kubernetes.io/os', 'failure-domain.beta.kubernetes.io/region', 'failure-domain.beta.kubernetes.io/zone', 'kubernetes.io/arch', 'kubernetes.io/hostname', 'kubernetes.io/os', 'node.kubernetes.io/instance-type', 'topology.kubernetes.io/region', 'topology.kubernetes.io/zone')
 
 infraPodMinRestartDelaySeconds: '120' # Minimum time between automated repair operations that will restart a particular virtual node's infrastructure pod
-
+infraPodMinReadySeconds: 0 # Minimum number of seconds the newly created Pod should be running and ready without its containers crashing to be considered available. https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#minimum-ready-seconds
 containerLogsVolumeHostPath: '' # if set, overrides default emptyDir volume for container logs volume to be a hostPath volume to the specified directory
+
+# VirtualDaemonSet controller configurations
+virtualdaemonsetControllerManager:
+  enable: false
+  serviceAccountName: virtualdaemonsets-controller-manager
+
+virtualdaemonsets:
+  crd:
+    # This option determines whether the virtual daemonset CRD is included
+    # in the installation process.
+    enable: false
+
+    # Enabling this option adds the "helm.sh/resource-policy": keep
+    # annotation to the CRD, ensuring it remains installed even when
+    # the Helm release is uninstalled.
+    # NOTE: Removing the CRDs will also remove all virtual daemonset CR(s)
+    # (VirtualDaemonSets, ...) due to garbage collection.
+    keep: false
 
 customTags: '' # Custom tags to add to ACI container groups, in the format key1=value1;key2=value2
 
@@ -85,21 +107,23 @@ acrTrustedAccess:
 # Align with https://github.com/microsoft/virtualnodesOnAzureContainerInstances/blob/main/Helm/virtualnode/values.yaml
 # Older pins used virtual-node-2-aci for spdycompat and main_20251023.* images; kubelet startup probes failed with
 # exec: "curl": executable file not found — virtual nodes (kv/ofe) stayed NotReady and Helm releases timed out.
-kubeProxy:
+kubeProxy: 
   enabled: true
-  reservedMemoryGB: 0.1
-  reservedCPUCores: 0.1
+  reservedMemoryGB: 0.1 # Amount of memory to reserve for kube-proxy container, will be rounded to nearest 0.1 GB
+  reservedCPUCores: 0.1 # Amount of CPU cores to reserve for kube-proxy container, will be rounded to nearest 0.1 core
 
 images:
   pullPolicy: Always
   pullSecrets: []
-  crisockettotcpadapterImage: mcr.microsoft.com/aci/virtual-node-2-cri-socket-adapter:main_20260330.4
-  spdycompatImage: mcr.microsoft.com/aci/virtual-node-2-spdy-compat:main_20260330.4
-  proxycriImage: mcr.microsoft.com/aci/virtual-node-2-proxy-cri:main_20260330.4
-  mountImage: mcr.microsoft.com/aci/virtual-node-2-mount-host:main_20260330.4
-  mountConfidImage: mcr.microsoft.com/aci/virtual-node-2-mount-host:main_20250801.1
-  initImage: mcr.microsoft.com/aci/virtual-node-2-init-config:main_20260330.4
-  kubeletImage: mcr.microsoft.com/aci/virtual-node-2-kubelet:main_20260330.4
-  virtualcsiImage: mcr.microsoft.com/aci/virtual-node-2-virtual-csi:main_20260330.4
-  admissioncontrollerImage: mcr.microsoft.com/aci/virtual-node-2-admission-controller:main_20260330.4
-  noddriverregistrarImage: mcr.microsoft.com/oss/kubernetes-csi/csi-node-driver-registrar:v2.8.0
+  crisockettotcpadapterImage: mcr.microsoft.com/aci/virtual-node-2-cri-socket-adapter:main_20261204.1
+  spdycompatImage: mcr.microsoft.com/aci/virtual-node-2-spdy-compat:main_20261204.1
+  proxycriImage: mcr.microsoft.com/aci/virtual-node-2-proxy-cri:main_20261204.1
+  mountImage: mcr.microsoft.com/aci/virtual-node-2-mount-host:main_20261204.1
+  mountConfidImage: mcr.microsoft.com/aci/virtual-node-2-mount-host:main_20260903.1
+  initImage: mcr.microsoft.com/aci/virtual-node-2-init-config:main_20261204.1
+  kubeletImage: mcr.microsoft.com/aci/virtual-node-2-kubelet:main_20261204.1
+  virtualcsiImage: mcr.microsoft.com/aci/virtual-node-2-virtual-csi:main_20261204.1
+  admissioncontrollerImage: mcr.microsoft.com/aci/virtual-node-2-admission-controller:main_20261204.1
+  noddriverregistrarImage: mcr.microsoft.com/aci/virtual-node-2-node-driver-registrar:main_20261204.1
+  virtualDaemonSetImage: mcr.microsoft.com/aci/virtual-node-2-virtual-daemonsets-controller:main_20261204.1
+  kubeProxyImage: mcr.microsoft.com/aci/sc-proxy:master-1-20261007.1

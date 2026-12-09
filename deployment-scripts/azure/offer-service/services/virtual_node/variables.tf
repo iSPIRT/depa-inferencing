@@ -31,7 +31,7 @@ variable "resource_group_name" {
 variable "helm_chart_version" {
   description = "Pinned virtualnode Helm chart version from https://microsoft.github.io/virtualnodesOnAzureContainerInstances/index.yaml"
   type        = string
-  default     = "1.3307.26033004"
+  default     = "1.3509.26120401"
 }
 
 variable "containers" {
